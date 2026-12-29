@@ -23,6 +23,7 @@ public class Studio extends ComponentActivity {
  SpeechPlayer speech;
  PhotoPlayer photo;
  LocalAudio audio;
+ LinkAudio linkAudio;
  Thread lookupThread;
  boolean searching;
  final androidx.activity.result.ActivityResultLauncher<String[]> videos=
@@ -54,6 +55,8 @@ public class Studio extends ComponentActivity {
   if(photo!=null){photo.close();photo=null;}
   if(audio!=null)audio.close();
   audio=null;
+  // The export thread may still be reading the link sound's AAC copy.
+  if(!exporting && linkAudio!=null){linkAudio.close();linkAudio=null;}
   track=null;
  }
  void lookup(){
@@ -73,56 +76,75 @@ public class Studio extends ComponentActivity {
   Context app=getApplicationContext();
   lookupThread=new Thread(()->{
    LocalAudio loaded=null;
-   String label;
+   LinkAudio linked=null;
+   boolean keepLink=false;
+   String label=null;
    try{
+    String canonical="";
     if(!link.isEmpty() && !shared.hasExtra(Intent.EXTRA_STREAM)){
-     String canonical=link;
+     canonical=link;
      try{canonical=PostMetadata.resolve(link);}catch(java.io.IOException ignored){}
-     final String resolved=canonical;
-     if(SpeechPlayer.accepts(canonical)){
-      runOnUiThread(()->{
-       if(token!=revision||isDestroyed()||isFinishing())return;
-       status.setText("Chargement TikTok…");
-       speech=new SpeechPlayer(this,resolved);
-      });
-      return;
-     }
-     if(PhotoPlayer.accepts(canonical)){
-      PostMetadata.Identity identity;
-      try{identity=PostMetadata.identity(canonical);}
-      catch(java.io.IOException ex){
-       throw new VideoLibrary.Unavailable("Lien non vérifié · réessayez ou partagez la vidéo depuis Galerie");
-      }
-      if(!identity.photo || identity.playUrl.isEmpty())
-       throw new VideoLibrary.Unavailable("Lien non vérifié · réessayez ou partagez la vidéo depuis Galerie");
-      final String audioUrl=identity.playUrl;
-      runOnUiThread(()->{
-       if(token!=revision||isDestroyed()||isFinishing())return;
-       status.setText("Chargement TikTok…");
-       photo=new PhotoPlayer(this,resolved,audioUrl);
-      });
-      return;
+    }
+    if(Thread.currentThread().isInterrupted())return;
+    // 1. A local copy already on the phone keeps the bit-exact merge.
+    if(canonical.isEmpty() || !PhotoPlayer.accepts(canonical)){
+     try{
+      VideoLibrary.Match match=new VideoLibrary(app,settings).find(shared,link);
+      if(Thread.currentThread().isInterrupted())return;
+      loaded=LocalAudio.prepare(app,match);
+      String from="metadata".equals(match.kind)?"Vidéo TikTok reconnue":
+       "attachment".equals(match.kind)?"Vidéo partagée":"Son prêt";
+      label=from+" · "+Math.round(loaded.durationUs/1_000_000.0)+" s · 2 vidéos";
+      android.util.Log.i("Studio","Ready source="+match.kind+" durationUs="+loaded.durationUs);
+     }catch(VideoLibrary.Unavailable ex){
+      if(canonical.isEmpty())throw ex;
      }
     }
-    VideoLibrary.Match match=new VideoLibrary(app,settings).find(shared,link);
-    if(Thread.currentThread().isInterrupted())return;
-    loaded=LocalAudio.prepare(app,match);
-    String from="metadata".equals(match.kind)?"Vidéo TikTok reconnue":
-     "attachment".equals(match.kind)?"Vidéo partagée":"Son prêt";
-    label=from+" · "+Math.round(loaded.durationUs/1_000_000.0)+" s · 2 vidéos";
-    android.util.Log.i("Studio","Ready source="+match.kind+" durationUs="+loaded.durationUs);
+    // 2. Link only: take the sound from the post itself and feed the same merge engine.
+    if(loaded==null && !canonical.isEmpty()){
+     final String resolved=canonical;
+     PostMetadata.Identity identity;
+     try{identity=PostMetadata.identity(resolved);}
+     catch(java.io.IOException ex){
+      throw new VideoLibrary.Unavailable("Lien non vérifié · réessayez ou partagez la vidéo depuis Galerie");
+     }
+     if(identity.playUrl.isEmpty()){
+      if(SpeechPlayer.accepts(resolved)){
+       runOnUiThread(()->{
+        if(token!=revision||isDestroyed()||isFinishing())return;
+        status.setText("Chargement TikTok…");
+        speech=new SpeechPlayer(this,resolved);
+       });
+       return;
+      }
+      throw new VideoLibrary.Unavailable("Lien non vérifié · réessayez ou partagez la vidéo depuis Galerie");
+     }
+     linked=LinkAudio.prepare(app,resolved,identity.playUrl,identity.audioSeconds*1_000_000L);
+     if(Thread.currentThread().isInterrupted()){linked.close();linked=null;return;}
+     keepLink=true;
+     label="Son TikTok · 2 vidéos";
+     android.util.Log.i("Studio","Ready source=link audioSeconds="+identity.audioSeconds);
+    }
    }catch(VideoLibrary.Unavailable ex){label=ex.getMessage();}
    catch(Exception ex){
     android.util.Log.w("Studio","Source check failed: "+ex.getClass().getSimpleName());
-    label="Audio illisible · vidéo MP4 avec son AAC requise";
+    label="Audio illisible · réessayez avec le lien TikTok";
    }
+   if(linked!=null && !keepLink){linked.close();linked=null;}
    LocalAudio ready=loaded;
-   String message=label;
+   LinkAudio sound=linked;
+   String message=label==null?"Son indisponible · réessayez":label;
    runOnUiThread(()->{
-    if(token!=revision || isDestroyed() || isFinishing() || busy){if(ready!=null)ready.close();return;}
+    if(token!=revision || isDestroyed() || isFinishing() || busy){
+     if(ready!=null)ready.close();
+     if(sound!=null)sound.close();
+     return;
+    }
     searching=false;
     audio=ready;
+    linkAudio=sound;
     if(audio!=null)track=audio.playback.toString();
+    else if(sound!=null)track=sound.playback().toString();
     reset(message);
    });
   },"Local video lookup");
@@ -305,14 +327,21 @@ public class Studio extends ComponentActivity {
      if(silent()){reset("Original sans son · Galerie / Earth Essence");return;}
      if(offsetUs<0){if(isDestroyed())discardAudio();reset("Arrêt avant le son · original seul");return;}
      final long leadIn=offsetUs;
+     final LinkAudio link=linkAudio;
+     final long neededUs=Math.max(1_000_000L,end.getRecordingStats().getRecordedDurationNanos()/1000-leadIn);
      exporting=true;
      action.setEnabled(false);
      status.setText(R.string.exporting);
-     Uri reference=Uri.parse(track);
+     Uri reference=link==null?Uri.parse(track):null;
      new Thread(()->{
       String message;
       try{
-       Uri result=Export.save(getApplicationContext(),Uri.parse(uri),reference,name,leadIn);
+       Uri source=reference;
+       if(link!=null){
+        java.io.File aac=link.ensureAac(neededUs);
+        source=Uri.fromFile(aac);
+       }
+       Uri result=Export.save(getApplicationContext(),Uri.parse(uri),source,name,leadIn);
        prefs.edit().putString("take",result.toString()).apply();
        message="2 vidéos · Galerie / Earth Essence";
       }catch(Exception e){

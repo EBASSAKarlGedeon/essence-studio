@@ -53,10 +53,12 @@ final class PostMetadata {
         final String vid;
         final String playUrl;
         final int seconds;
+        final int audioSeconds;
         final boolean photo;
-        Identity(String vid,int seconds){this(vid,seconds,"",false);}
-        private Identity(String vid,int seconds,String playUrl,boolean photo){
-            this.vid=vid;this.seconds=seconds;this.playUrl=playUrl;this.photo=photo;
+        Identity(String vid,int seconds){this(vid,seconds,"",0,false);}
+        Identity(String vid,int seconds,String playUrl,int audioSeconds,boolean photo){
+            this.vid=vid;this.seconds=seconds;this.playUrl=playUrl;
+            this.audioSeconds=audioSeconds;this.photo=photo;
         }
     }
 
@@ -118,18 +120,21 @@ final class PostMetadata {
     private static Identity identity(JSONObject item,String id)throws IOException{
         if(!id.equals(item.optString("id","")))throw new IOException("Post id mismatch");
         JSONObject video=item.optJSONObject("video");
+        JSONObject music=item.optJSONObject("music");
+        String playUrl=mediaUrl(music==null?"":music.optString("playUrl",""));
+        int audioSeconds=Math.max(0,music==null?0:music.optInt("duration",0));
         boolean isPhoto=item.optJSONObject("imagePost")!=null ||
             (video!=null && video.optString("videoID","").isEmpty() && video.optInt("duration",0)==0);
         if(isPhoto){
-            JSONObject music=item.optJSONObject("music");
-            String playUrl=mediaUrl(music==null?"":music.optString("playUrl",""));
             if(playUrl.isEmpty())throw new IOException("Photo music missing");
-            return new Identity("",Math.max(0,music.optInt("duration",0)),playUrl,true);
+            return new Identity("",audioSeconds,playUrl,audioSeconds,true);
         }
         if(video==null)throw new IOException("Missing video identity");
         String vid=video.optString("videoID","");
-        if(!vid.matches("v[0-9A-Za-z]{31}"))throw new IOException("Missing video identity");
-        return new Identity(vid,Math.max(0,video.optInt("duration",0)));
+        if(!vid.isEmpty() && !vid.matches("v[0-9A-Za-z]{31}"))throw new IOException("Missing video identity");
+        // Current pages omit videoID on video posts; the sound URL still identifies the post.
+        if(vid.isEmpty() && playUrl.isEmpty())throw new IOException("Missing video identity");
+        return new Identity(vid,Math.max(0,video.optInt("duration",0)),playUrl,audioSeconds,false);
     }
 
     private static String mediaUrl(String raw)throws IOException{

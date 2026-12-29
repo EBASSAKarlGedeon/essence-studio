@@ -120,7 +120,7 @@ final class VideoLibrary {
             for(Map.Entry<Uri,String> row:files.entrySet()){
                 if(Thread.currentThread().isInterrupted())throw new IOException("Cancelled");
                 if(!row.getValue().isEmpty() && !SoundLink.videoFile(row.getValue()))continue;
-                if(!identity.vid.equals(tag(row.getKey())))continue;
+                if(identity.vid.isEmpty() || !identity.vid.equals(tag(row.getKey())))continue;
                 SharedPreferences.Editor editor=prefs.edit()
                     .putString("identity:"+postId,identity.vid).putInt("seconds:"+postId,identity.seconds);
                 if(SoundLink.shortUrl(link))editor.putString("post:"+link,canonical);

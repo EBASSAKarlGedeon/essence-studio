@@ -6,11 +6,13 @@ Application Android qui filme une prise caméra tout en lisant le son d’un pos
 
 - Reconnaît les liens TikTok de type vidéo (`/video/<id>`) et photo (`/photo/<id>`).
 - Résout les liens courts `vm.tiktok.com` et `vt.tiktok.com`.
-- Pour les vidéos : utilise une copie locale correspondante quand elle est accessible, ou le lecteur TikTok intégré.
-- Pour les posts photo : lit `music.playUrl` dans un WebView caché pendant la prise.
-- Conserve l’original muet et, lorsqu’un fichier audio local est disponible, exporte une version `Final` avec la piste AAC.
+- Pour les vidéos : utilise une copie locale correspondante quand elle est accessible, sinon le son du lien lui-même.
+- Pour les liens seuls (vidéo ou photo) : télécharge le début de `music.playUrl` (MP3), le lit via `MediaPlayer` (même mesure de décalage que pour un fichier local) et transcode en AAC/MP4 ce qui a été enregistré.
+- Conserve l’original muet et exporte une version `Final` avec la piste AAC synchronisée, que la source soit locale ou issue du lien.
+- Le lecteur TikTok intégré reste le repli quand le lien n’expose pas de son.
 - Affiche `Lien non vérifié · réessayez ou partagez la vidéo depuis Galerie` si les métadonnées ne peuvent pas être validées.
 - Propose le repli silencieux `Filmer sans son` quand aucune source audio n’est disponible.
+- Un post vidéo sans `videoID` dans la page reste reconnu grâce à `music.playUrl`.
 
 ## Structure
 

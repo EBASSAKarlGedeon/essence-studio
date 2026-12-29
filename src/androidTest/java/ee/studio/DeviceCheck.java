@@ -2,6 +2,7 @@ package ee.studio;
 
 import android.app.*;
 import android.content.*;
+import android.net.Uri;
 import android.os.*;
 import androidx.camera.core.*;
 import androidx.camera.lifecycle.ProcessCameraProvider;
@@ -80,7 +81,20 @@ public final class DeviceCheck extends Instrumentation {
                 studio=(Studio)startActivitySync(i);
             }
             until("front camera",25000,()->studio.camera!=null && studio.hasWindowFocus() && !studio.searching);
-            if(!silent && studio.track==null && !(talk && studio.speech!=null && studio.speech.ready))throw new IllegalStateException("No audio: "+studio.status.getText());
+            final boolean link=post!=null && !real;
+            final boolean[] mode=new boolean[3]; // speech, linkAudio, silent
+            ui(()->{
+                mode[0]=link && studio.speech!=null && studio.speech.ready;
+                mode[1]=link && studio.linkAudio!=null && studio.track!=null;
+                mode[2]=link && !mode[0] && !mode[1] && studio.silent();
+            });
+            if(!mode[2] && studio.track==null && !mode[0])throw new IllegalStateException("No audio: "+studio.status.getText());
+            if(link){
+                result.putBoolean("link_speech",mode[0]);
+                result.putBoolean("link_audio",mode[1]);
+                result.putBoolean("link_silent",mode[2]);
+                result.putString("link_status",studio.status.getText().toString());
+            }
             pattern=new Pattern();
             provider=ProcessCameraProvider.getInstance(c).get(5,TimeUnit.SECONDS);
             ui(()->{
@@ -94,9 +108,9 @@ public final class DeviceCheck extends Instrumentation {
             until("synthetic video frames",10000,()->pattern.frames.get()>=6);
             ui(()->{
                 if(!studio.hasWindowFocus() || !studio.action.isEnabled())throw new IllegalStateException("Focus lost");
-                if(silent && (!studio.silent() || !studio.link.equals(post)))throw new IllegalStateException("Unexpected source "+studio.status.getText());
-                if(talk||silent){
-                    if(studio.audio!=null||studio.track!=null||studio.getIntent().hasExtra(Intent.EXTRA_STREAM)||studio.view.getWidth()!=studio.view.getRootView().getWidth())throw new IllegalStateException("Link or preview");
+                if(mode[2] && (!studio.silent() || !studio.link.equals(post)))throw new IllegalStateException("Unexpected source "+studio.status.getText());
+                if(mode[0]||mode[2]){
+                    if(studio.audio!=null||studio.track!=null||studio.linkAudio!=null||studio.getIntent().hasExtra(Intent.EXTRA_STREAM)||studio.view.getWidth()!=studio.view.getRootView().getWidth())throw new IllegalStateException("Link or preview");
                 } else if(real){
                     if(studio.audio==null || !"metadata".equals(studio.audio.kind) ||
                        !approved.equals(studio.audio.source.toString()) || studio.audio.durationUs>60_000_000)
@@ -105,16 +119,20 @@ public final class DeviceCheck extends Instrumentation {
                     result.putBoolean("verified_local_source",true);
                     result.putBoolean("end_card_trimmed",studio.audio.cardRemoved);
                     result.putLong("expected_us",studio.audio.durationUs);
+                } else if(mode[1]){
+                    if(studio.audio!=null || studio.getIntent().hasExtra(Intent.EXTRA_STREAM) || studio.linkAudio.durationUs<=0)
+                        throw new IllegalStateException("Unexpected link source "+studio.status.getText());
+                    result.putLong("expected_us",studio.linkAudio.durationUs);
                 } else if(!studio.track.startsWith(share?"content://ee.studio.test.fixture/":"android.resource:"))
                     throw new IllegalStateException("Expected test mode");
                 studio.action.performClick();
             });
             until("countdown",3000,()->studio.timer!=null);
-            if(talk||silent){
-                if(silent){until("record",10000,()->studio.recording!=null); SystemClock.sleep(3500);}
+            if(mode[0]||mode[2]){
+                if(mode[2]){until("record",10000,()->studio.recording!=null); SystemClock.sleep(3500);}
                 else until("embed clock",16000,()->studio.speech.playing && studio.recording!=null && studio.speech.position>=3500);
                 ui(()->{
-                    if(!silent)result.putLong("speech_ms",studio.speech.position);
+                    if(mode[0])result.putLong("speech_ms",studio.speech.position);
                     result.putString("preview",studio.view.getWidth()+"x"+studio.view.getHeight());
                     result.putLong("offset_us",studio.offsetUs);
                     studio.stop();
@@ -127,7 +145,7 @@ public final class DeviceCheck extends Instrumentation {
             until("audible playback clock",12000,()->studio.player!=null && studio.recording!=null &&
                 studio.offsetUs>=0 && studio.player.isPlaying() && studio.player.getCurrentPosition()>=750);
             ui(()->result.putInt("player_position_ms",studio.player.getCurrentPosition()));
-            until("export",real?75000:26000,()->!studio.busy && studio.recording==null && !studio.exporting);
+            until("export",mode[1]?420000:(real?75000:26000),()->!studio.busy && studio.recording==null && !studio.exporting);
             ui(()->{
                 result.putString("status",studio.status.getText().toString());
                 result.putBoolean("share_fixture",share);
@@ -139,14 +157,27 @@ public final class DeviceCheck extends Instrumentation {
             if(real){
                 if(!result.getString("status").startsWith("2 vidéos"))throw new IllegalStateException("No export");
                 VerifyOnPhone.check(c,studio.audio.source,studio.audio.playback,
-                    android.net.Uri.parse(studio.prefs.getString("take","")),studio.offsetUs,result);
+                    Uri.parse(studio.prefs.getString("take","")),studio.offsetUs,result);
                 if(Math.abs(result.getLong("expected_us")-result.getLong("monitor_duration_us"))>50000)
                     throw new IllegalStateException("Audio duration");
                 long tail=result.getLong("video_duration_us")-result.getLong("monitor_duration_us")-studio.offsetUs;
                 result.putLong("tail_us",tail);
                 if(Math.abs(tail)>40000)throw new IllegalStateException("Unexpected video tail");
             }
-            passed=result.getString("status").startsWith("2 vidéos") && result.getBoolean("audio_complete");
+            if(mode[1]){
+                if(!result.getString("status").startsWith("2 vidéos"))throw new IllegalStateException("No export");
+                java.io.File aac=studio.linkAudio.aacFile();
+                if(aac==null || !aac.isFile())throw new IllegalStateException("Link AAC missing");
+                Uri sound=Uri.fromFile(aac);
+                VerifyOnPhone.check(c,sound,sound,Uri.parse(studio.prefs.getString("take","")),studio.offsetUs,result);
+                long audioUs=result.getLong("audio_duration_us");
+                result.putLong("link_aac_duration_us",audioUs);
+                if(audioUs<studio.offsetUs+2_000_000L)throw new IllegalStateException("Link audio too short "+audioUs);
+                long tail=result.getLong("video_duration_us")-result.getLong("audio_duration_us");
+                result.putLong("tail_us",tail);
+                if(tail<-1000 || tail>400_000)throw new IllegalStateException("Unexpected video tail "+tail);
+            }
+            passed=result.getString("status").startsWith("2 vidéos") && (mode[1]||result.getBoolean("audio_complete"));
         } catch (Throwable error) {
             result.putString("error",android.util.Log.getStackTraceString(error));
         } finally {
@@ -161,5 +192,3 @@ public final class DeviceCheck extends Instrumentation {
         }
     }
 }
-
-
