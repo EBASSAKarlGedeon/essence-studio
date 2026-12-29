@@ -1,0 +1,13 @@
+<resources>
+ <string name="app_name">Essence Studio</string>
+ <color name="evergreen">#103C34</color>
+ <string name="cannot_open">Ouverture impossible</string>
+ <string name="cancel_take">Annuler</string>
+ <string name="preparing_audio">Préparation du son…</string>
+ <string name="get_ready">En place !</string>
+ <string name="countdown">%1$d</string>
+ <string name="stop_recording">Arrêter</string>
+ <string name="recording">● Enregistrement</string>
+ <string name="exporting">Original enregistré · création de la version sonore…</string>
+ <string name="saving">Sauvegarde…</string>
+</resources>
