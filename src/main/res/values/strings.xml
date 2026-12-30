@@ -10,4 +10,6 @@
  <string name="recording">● Enregistrement</string>
  <string name="exporting">Original enregistré · création de la version sonore…</string>
  <string name="saving">Sauvegarde…</string>
+ <string name="exposure_label">Luminosité</string>
+ <string name="exposure_unavailable">Indisponible</string>
 </resources>

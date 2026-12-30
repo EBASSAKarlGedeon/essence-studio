@@ -16,6 +16,7 @@ import androidx.camera.view.PreviewView;
 
 public class Studio extends ComponentActivity {
  PreviewView view;
+ CameraUi ui;
  TextView status,count;
  Button action,choose,review,sound,gallery;
  SharedPreferences prefs;
@@ -150,11 +151,11 @@ public class Studio extends ComponentActivity {
   },"Local video lookup");
   lookupThread.start();
  }
- Button button(LinearLayout row,String label,View.OnClickListener callback){
-  Button b=new Button(this);
-  b.setText(label); b.setAllCaps(false); b.setOnClickListener(callback);
-  row.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-  return b;
+ @Override public boolean onKeyDown(int code,KeyEvent event){
+  return (ui!=null && ui.aids.key(event)) || super.onKeyDown(code,event);
+ }
+ @Override public boolean onKeyUp(int code,KeyEvent event){
+  return (ui!=null && ui.aids.key(event)) || super.onKeyUp(code,event);
  }
  public void onCreate(Bundle state){
   super.onCreate(state);
@@ -170,17 +171,12 @@ public class Studio extends ComponentActivity {
   root.addView(view);
   count=new TextView(this); count.setGravity(Gravity.CENTER); count.setTextSize(82);
   count.setTextColor(-1);count.setShadowLayer(8,0,2,0xff000000);root.addView(count);
-  LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
-  panel.setBackgroundColor(0xda103c34);
-  status=new TextView(this);status.setGravity(17);status.setTextSize(17);status.setTextColor(-1);
-  panel.addView(status);
-  LinearLayout row=new LinearLayout(this);panel.addView(row);
-  gallery=button(row,"Galerie",v->videos.launch(VideoLibrary.permissions()));
-  choose=button(row,"Dossier",v->picker.launch(null));
-  sound=button(row,"TikTok",v->open(link,""));
-  review=button(row,"Revoir",v->open(prefs.getString("take",""),"video/mp4"));
-  LinearLayout bottom=new LinearLayout(this);panel.addView(bottom);
-  action=button(bottom,"Filmer",v->{
+  ui=new CameraUi(this,root);
+  gallery=ui.control("Galerie",R.drawable.ic_gallery,v->videos.launch(VideoLibrary.permissions()));
+  choose=ui.control("Dossier",R.drawable.ic_folder,v->picker.launch(null));
+  sound=ui.control("TikTok",R.drawable.ic_music,v->open(link,""));
+  review=ui.reviewButton();
+  action=ui.control("Filmer",0,v->{
    if(recording!=null){stop();return;}
    if(busy){reset("Annulé");return;}
    if(camera==null){connect();return;}
@@ -193,11 +189,6 @@ public class Studio extends ComponentActivity {
     return;
    }
    prepare();
-  });
-  action.setBackgroundColor(0xffffdc98);action.setTextColor(0xff103c34);action.setTextSize(21);
-  root.addView(panel,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-  panel.setOnApplyWindowInsetsListener((v,i)->{
-   v.setPadding(20,18,20,18+i.getInsets(WindowInsets.Type.systemBars()).bottom);return i;
   });
   setContentView(root);
   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -226,13 +217,7 @@ public class Studio extends ComponentActivity {
   future.addListener(()->{
    if(isDestroyed())return;
    try{
-    var provider=future.get();
-    Preview preview=new Preview.Builder().build();
-    preview.setSurfaceProvider(view.getSurfaceProvider());
-    Recorder recorder=new Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.HIGHEST)).build();
-    var capture=VideoCapture.withOutput(recorder);
-    provider.bindToLifecycle(this,CameraSelector.DEFAULT_FRONT_CAMERA,preview,capture);
-    camera=capture;
+    ui.connect(future.get());
     lookup();
    }catch(Exception e){reset("Caméra indisponible · réessayer");}
   },getMainExecutor());
@@ -246,12 +231,12 @@ public class Studio extends ComponentActivity {
   player=null; recording=null; busy=false;
   count.setText("");status.setText(message);
   gallery.setEnabled(!searching);choose.setEnabled(!searching);
-  sound.setEnabled(!link.isEmpty());review.setEnabled(prefs.contains("take"));
+  sound.setEnabled(!link.isEmpty());review.setEnabled(true);
   choose.setVisibility(speech==null&&photo==null?View.VISIBLE:View.GONE);
   gallery.setVisibility(speech==null&&photo==null&&track==null&&!link.isEmpty()?View.VISIBLE:View.GONE);
   sound.setVisibility(link.isEmpty()?View.GONE:View.VISIBLE);
   action.setEnabled(!searching);
-  action.setText(camera==null?"Activer la caméra":searching?"Recherche…":(speech!=null&&speech.closed)||(photo!=null&&photo.closed)?"Réessayer":silent()?"Filmer sans son · 3 s":track!=null||speech!=null||photo!=null?"Filmer  ·  3 s":
+  action.setText(camera==null?"Activer la caméra":searching?"Recherche…":(speech!=null&&speech.closed)||(photo!=null&&photo.closed)?"Réessayer":silent()?ui.recordLabel(true):track!=null||speech!=null||photo!=null?ui.recordLabel(false):
    !link.isEmpty()&&!VideoLibrary.galleryAllowed(this)?"Autoriser les vidéos":"Actualiser");
  }
  void prepare(){
@@ -280,7 +265,7 @@ public class Studio extends ComponentActivity {
  }
  void countdown(){
     status.setText(R.string.get_ready);
-    timer=new CountDownTimer(3000,100){
+    timer=new CountDownTimer(ui.countdownMillis(),100){
      public void onTick(long ms){count.setText(getString(R.string.countdown,(ms+999)/1000));}
      public void onFinish(){count.setText("");record();}
     }.start();
@@ -296,6 +281,7 @@ public class Studio extends ComponentActivity {
    offsetUs=-1; playbackEnded=false; targetUs=0; startupUs=0;
    action.setText(R.string.stop_recording);
    recording=camera.getOutput().prepareRecording(this,output).start(getMainExecutor(),event->{
+    if(event instanceof VideoRecordEvent.Start)CameraUi.recordingStarted(action);
     if(event instanceof VideoRecordEvent.Start && silent())status.setText("Enregistrement sans son");
     if(event instanceof VideoRecordEvent.Status && (player!=null||speech!=null||photo!=null) && action.isEnabled()){
      long recordedUs=event.getRecordingStats().getRecordedDurationNanos()/1000;
@@ -403,6 +389,3 @@ public class Studio extends ComponentActivity {
   super.onPause();
  }
 }
-
-
-
