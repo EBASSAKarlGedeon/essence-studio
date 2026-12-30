@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="ee.studio.DeviceCheck" android:targetPackage="ee.studio" />
+    <instrumentation android:name="ee.studio.LookCheck" android:targetPackage="ee.studio" />
+    <instrumentation android:name="ee.studio.ControlsCheck" android:targetPackage="ee.studio" />
     <application>
         <provider android:name="ee.studio.FixtureProvider"
             android:authorities="ee.studio.test.fixture"
