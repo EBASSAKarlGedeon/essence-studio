@@ -1,0 +1,19 @@
+#!/bin/sh
+# Essence Studio guard: run the fast plain-Java checks before every commit.
+cd "$(dirname "$0")/.." || exit 1
+if command -v javac >/dev/null 2>&1 && command -v java >/dev/null 2>&1; then
+  out="${TMPDIR:-/tmp}/studio-check-$$"
+  rm -rf "$out"; mkdir -p "$out"
+  if ! javac -encoding UTF-8 -d "$out" \
+      src/main/java/ee/studio/SoundLink.java \
+      src/main/java/ee/studio/Mp4Tag.java \
+      Check.java >"$out/javac.log" 2>&1 \
+     || ! java -cp "$out" ee.studio.Check >"$out/check.log" 2>&1; then
+    echo "pre-commit: Check.java failed (commit blocked)" >&2
+    cat "$out/javac.log" "$out/check.log" >&2
+    rm -rf "$out"
+    exit 1
+  fi
+  rm -rf "$out"
+fi
+exit 0
