@@ -183,6 +183,11 @@ final class QuickSettings extends ScrollView {
   if(lens!=camera.lens()){
    lens=camera.lens();
    rows.removeAllViews();
+   choices(rows,"Durée",Arrays.asList(CameraUi.Length.values()),item->item.label,item->{
+    ui.length(item);
+    refresh();
+   });
+   note(rows,"Défaut : durée du son. Pour une durée fixe, le son se répète si nécessaire.",false);
    choices(rows,"Format",Arrays.asList(Frame.values()),Frame::label,frame->{
     Options o=camera.active;
     camera.apply(new Options(o.front(),frame,o.quality(),o.fps(),o.steady(),o.mirror()));
@@ -277,7 +282,7 @@ final class QuickSettings extends ScrollView {
    if(child instanceof LinearLayout group)updateChoices(group,o);
    if(!(child instanceof Button b) || b.getTag()==null)continue;
    Object value=b.getTag();
-   boolean selected=value==o.frame() || value==o.quality() || value.equals(o.fps()) || value==ui.delay();
+   boolean selected=value==o.frame() || value==o.quality() || value.equals(o.fps()) || value==ui.delay() || value==ui.length();
    b.setSelected(selected);
    b.setEnabled(camera.editable());
    b.setTextColor(selected?INK:CameraUi.WHITE);

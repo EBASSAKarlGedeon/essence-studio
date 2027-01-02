@@ -35,6 +35,7 @@ public class Studio extends ComponentActivity {
  VideoCapture<Recorder> camera;
  Recording recording;
  MediaPlayer player;
+ long limitUs,elapsedUs,periodUs;
  long offsetUs, targetUs, startupUs;
  boolean playbackEnded;
  CountDownTimer timer;
@@ -245,6 +246,7 @@ public class Studio extends ComponentActivity {
   try{
    if(speech!=null||photo!=null||silent()){countdown();return;}
    player=new MediaPlayer();
+   player.setLooping(ui.length().seconds>0);
    player.setDataSource(this,Uri.parse(track));
    player.setOnErrorListener((mp,a,b)->{
     if(recording!=null)stop();else reset("Audio illisible · vérifiez le dossier");
@@ -252,6 +254,7 @@ public class Studio extends ComponentActivity {
    });
    player.setOnCompletionListener(mp->{
     if(mp!=player)return;
+    if(limitUs>0)return;
     playbackEnded=true;
     android.util.Log.i("Studio","Playback complete; waiting for video target "+targetUs);
     action.postDelayed(()->{if(player==mp && recording!=null)stop();},1500);
@@ -276,13 +279,18 @@ public class Studio extends ComponentActivity {
    String name="Essence-"+System.currentTimeMillis(); values.put(MediaStore.Video.Media.DISPLAY_NAME,name+"-Original.mp4");
    values.put(MediaStore.Video.Media.RELATIVE_PATH,"Movies/Earth Essence");
    values.put(MediaStore.Video.Media.MIME_TYPE,"video/mp4");
-   var output=new MediaStoreOutputOptions.Builder(getContentResolver(),MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-     .setContentValues(values).build();
+   limitUs=ui.length().seconds*1_000_000L;
+   elapsedUs=periodUs=0;
+   var builder=new MediaStoreOutputOptions.Builder(getContentResolver(),MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+     .setContentValues(values);
+   if(limitUs>0)builder.setDurationLimitMillis(limitUs/1000);
+   var output=builder.build();
    offsetUs=-1; playbackEnded=false; targetUs=0; startupUs=0;
    action.setText(R.string.stop_recording);
    recording=camera.getOutput().prepareRecording(this,output).start(getMainExecutor(),event->{
     if(event instanceof VideoRecordEvent.Start)CameraUi.recordingStarted(action);
     if(event instanceof VideoRecordEvent.Start && silent())status.setText("Enregistrement sans son");
+    if(event instanceof VideoRecordEvent.Status)elapsedUs=event.getRecordingStats().getRecordedDurationNanos()/1000;
     if(event instanceof VideoRecordEvent.Status && (player!=null||speech!=null||photo!=null) && action.isEnabled()){
      long recordedUs=event.getRecordingStats().getRecordedDurationNanos()/1000;
      if(offsetUs<0 && recordedUs>0){
@@ -291,7 +299,8 @@ public class Studio extends ComponentActivity {
        offsetUs=recordedUs;
        if(speech!=null){speech.start();status.setText("Démarrage TikTok…");return;}
        if(photo!=null){photo.start();status.setText("Démarrage TikTok…");return;}
-       targetUs=offsetUs+player.getDuration()*1000L;
+       periodUs=player.getDuration()*1000L;
+       targetUs=offsetUs+periodUs;
        long startNs=System.nanoTime();
        player.start();
        measureStart(player,startNs);
@@ -304,7 +313,8 @@ public class Studio extends ComponentActivity {
     if(event instanceof VideoRecordEvent.Finalize){
      var end=(VideoRecordEvent.Finalize)event;
      if(player!=null){player.release();player=null;}
-     if(end.hasError()){if(isDestroyed())discardAudio();reset("Échec vidéo · vérifiez l’espace disponible");return;}
+     boolean reachedLimit=limitUs>0 && end.getError()==VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED;
+     if(end.hasError() && !reachedLimit){if(isDestroyed())discardAudio();reset("Échec vidéo · vérifiez l’espace disponible");return;}
      String uri=end.getOutputResults().getOutputUri().toString();
      prefs.edit().putString("take",uri).putString("last",link).putString(uri,link).apply();
           recording=null;
@@ -313,6 +323,7 @@ public class Studio extends ComponentActivity {
      if(silent()){reset("Original sans son · Galerie / Earth Essence");return;}
      if(offsetUs<0){if(isDestroyed())discardAudio();reset("Arrêt avant le son · original seul");return;}
      final long leadIn=offsetUs;
+     final long loopUs=limitUs>0?periodUs:0;
      final LinkAudio link=linkAudio;
      long recordedUs=Math.max(1L,end.getRecordingStats().getRecordedDurationNanos()/1000-leadIn);
      final long neededUs=targetUs>leadIn?Math.min(recordedUs,targetUs-leadIn):recordedUs;
@@ -328,7 +339,7 @@ public class Studio extends ComponentActivity {
         java.io.File aac=link.ensureAac(neededUs);
         source=Uri.fromFile(aac);
        }
-       Uri result=Export.save(getApplicationContext(),Uri.parse(uri),source,name,leadIn);
+       Uri result=Export.save(getApplicationContext(),Uri.parse(uri),source,name,leadIn,loopUs);
        prefs.edit().putString("take",result.toString()).apply();
        message="2 vidéos · Galerie / Earth Essence";
       }catch(Exception e){

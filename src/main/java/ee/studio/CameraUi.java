@@ -22,6 +22,19 @@ import java.util.List;
 final class CameraUi {
  static final int MINT=0xff91efd1, WHITE=0xfff5faf8;
  private static final int GLASS=0xbb0b1514;
+ enum Length {
+  DEFAULT(0,"Défaut"), FIFTEEN(15,"15 s"), MINUTE(60,"60 s"), FIVE(300,"5 min"), TEN(600,"10 min");
+  final int seconds;
+  final String label;
+  Length(int seconds,String label){this.seconds=seconds;this.label=label;}
+ }
+ private Length length=Length.DEFAULT;
+ Length length(){return length;}
+ void length(Length next){
+  length=next;
+  controls.edit().putInt("videoSeconds",next.seconds).apply();
+ }
+
  enum Delay {
   NONE(0), SHORT(3), MEDIUM(5), LONG(10);
   final int seconds;
@@ -64,6 +77,8 @@ final class CameraUi {
   this.root=root;
   camera=new CameraSetup(host,this);
   controls=host.getSharedPreferences("camera-controls",Studio.MODE_PRIVATE);
+  int savedLength=controls.getInt("videoSeconds",0);
+  for(Length item:Length.values())if(item.seconds==savedLength)length=item;
   int seconds=controls.getInt("timer",3);
   for(Delay item:Delay.values())if(seconds==item.seconds)delay=item;
   grid=controls.getBoolean("grid",false);
@@ -595,7 +610,14 @@ final class CameraUi {
   // Read the playback clock only while the shutter is showing the stop icon.
   private final Runnable sampleSound=new Runnable(){
    @Override public void run(){
-    if(!isolated || host.player==null || !isAttachedToWindow())return;
+    if(!isolated || !isAttachedToWindow())return;
+    if(host.limitUs>0 && host.recording!=null){
+     remaining=Math.max(0f,1f-host.elapsedUs/(float)host.limitUs);
+     postInvalidateOnAnimation();
+     postDelayed(this,50);
+     return;
+    }
+    if(host.player==null)return;
     long durationMs=(host.targetUs-host.offsetUs)/1000;
     if(durationMs>0){
      try{
@@ -622,7 +644,7 @@ final class CameraUi {
    isolated=capture;
    removeCallbacks(sampleSound);
    remaining=-1f;
-   if(capture && host.player!=null)post(sampleSound);
+   if(capture && (host.player!=null || host.limitUs>0))post(sampleSound);
    int visibility=capture?View.INVISIBLE:View.VISIBLE;
    overlay.setVisibility(visibility);
    aids.level.setVisibility(visibility);
