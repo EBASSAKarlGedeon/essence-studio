@@ -314,7 +314,8 @@ public class Studio extends ComponentActivity {
      if(offsetUs<0){if(isDestroyed())discardAudio();reset("Arrêt avant le son · original seul");return;}
      final long leadIn=offsetUs;
      final LinkAudio link=linkAudio;
-     final long neededUs=Math.max(1_000_000L,end.getRecordingStats().getRecordedDurationNanos()/1000-leadIn);
+     long recordedUs=Math.max(1L,end.getRecordingStats().getRecordedDurationNanos()/1000-leadIn);
+     final long neededUs=targetUs>leadIn?Math.min(recordedUs,targetUs-leadIn):recordedUs;
      exporting=true;
      action.setEnabled(false);
      status.setText(R.string.exporting);

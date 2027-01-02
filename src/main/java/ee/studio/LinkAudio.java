@@ -53,12 +53,26 @@ final class LinkAudio implements AutoCloseable {
     /** Produce an AAC/MP4 copy covering at least neededUs from the start of the sound. */
     synchronized File ensureAac(long neededUs)throws IOException{
         long target=neededUs+350_000L;
-        if(durationUs>0)target=Math.min(target,durationUs);
+
         if(aac!=null && aac.isFile() && aacUs>=target)return aac;
         File out=new File(mp3.getParentFile(),mp3.getName().replace(".mp3",".m4a"));
         File tmp=File.createTempFile("studio-aac-",".m4a",mp3.getParentFile());
         try{
-            long got=transcode(mp3,target,tmp);
+            transcode(mp3,target,tmp);
+            // Check the actual muxed track before making it available to Export.
+            MediaExtractor check=new MediaExtractor();
+            long got;
+            try{
+                check.setDataSource(tmp.getAbsolutePath());
+                MediaFormat track=Export.select(check,"audio/mp4a-latm");
+                got=track.getLong(MediaFormat.KEY_DURATION,0);
+                // Skip encoder priming just as Export.save does.
+                while(check.getSampleTrackIndex()!=-1 && check.getSampleTime()<0)check.advance();
+                long first=check.getSampleTime(), last=first;
+                while(check.advance())last=check.getSampleTime();
+                if(first<0 || last-first<50_000L || last-first+100_000L<neededUs || got+100_000L<neededUs)
+                    throw new IOException("Short AAC: span="+(last-first)+" duration="+got+" needed="+neededUs);
+            }finally{check.release();}
             if(out.isFile())out.delete();
             if(!tmp.renameTo(out))throw new IOException("AAC cache");
             aac=out;aacUs=got;
@@ -111,9 +125,9 @@ final class LinkAudio implements AutoCloseable {
         }
     }
 
-    private static final class Pcm { byte[] data; long pts; int off; boolean eos; }
+    private static final class Pcm { byte[] data; int off; boolean eos; }
 
-    private static long transcode(File in,long limitUs,File out)throws IOException{
+    private static void transcode(File in,long limitUs,File out)throws IOException{
         MediaExtractor ex=new MediaExtractor();
         MediaCodec dec=null,enc=null;
         MediaMuxer mux=null;
@@ -145,7 +159,9 @@ final class LinkAudio implements AutoCloseable {
             ArrayDeque<Pcm> pending=new ArrayDeque<>();
             boolean inputDone=false,decDone=false,encDone=false;
             int muxTrack=-1;
-            long lastPts=0;
+            // Extractor timestamps can start before zero or at a nonzero origin.
+            long origin=ex.getSampleTime(), frames=0;
+            int frameBytes=channels*2;
             while(!encDone){
                 boolean progressed=false;
                 if(!inputDone){
@@ -153,12 +169,12 @@ final class LinkAudio implements AutoCloseable {
                     if(idx>=0){
                         ByteBuffer buf=dec.getInputBuffer(idx);buf.clear();
                         int size=ex.readSampleData(buf,0);
-                        long pts=ex.getSampleTime();
-                        if(size<0 || pts<0 || (limitUs>0 && pts>=limitUs)){
+                        long pts=ex.getSampleTime()-origin;
+                        if(size<0 || ex.getSampleTrackIndex()<0 || (limitUs>0 && pts>=limitUs)){
                             dec.queueInputBuffer(idx,0,0,Math.max(0,pts),MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                             inputDone=true;
                         }else{
-                            dec.queueInputBuffer(idx,0,size,pts,0);
+                            dec.queueInputBuffer(idx,0,size,Math.max(0,pts),0);
                             ex.advance();
                         }
                         progressed=true;
@@ -173,13 +189,18 @@ final class LinkAudio implements AutoCloseable {
                             byte[] copy=new byte[info.size];
                             buf.position(info.offset);buf.limit(info.offset+info.size);
                             buf.get(copy);
-                            Pcm p=new Pcm();p.data=copy;p.pts=info.presentationTimeUs;
+                            Pcm p=new Pcm();p.data=copy;
                             pending.add(p);
                         }
                         dec.releaseOutputBuffer(idx,false);
-                        if(eos){decDone=true;Pcm end=new Pcm();end.eos=true;end.pts=info.presentationTimeUs;pending.add(end);}
+                        if(eos){decDone=true;Pcm end=new Pcm();end.eos=true;pending.add(end);}
                         progressed=true;
                     }else if(idx==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
+                        MediaFormat pcm=dec.getOutputFormat();
+                        if(pcm.getInteger(MediaFormat.KEY_SAMPLE_RATE)!=rate ||
+                           pcm.getInteger(MediaFormat.KEY_CHANNEL_COUNT)!=channels ||
+                           pcm.getInteger(MediaFormat.KEY_PCM_ENCODING,AudioFormat.ENCODING_PCM_16BIT)!=AudioFormat.ENCODING_PCM_16BIT)
+                            throw new IOException("Unexpected decoder PCM format");
                         progressed=true;
                     }
                 }
@@ -189,14 +210,16 @@ final class LinkAudio implements AutoCloseable {
                     Pcm p=pending.poll();
                     ByteBuffer buf=enc.getInputBuffer(idx);buf.clear();
                     if(p.eos){
-                        enc.queueInputBuffer(idx,0,0,Math.max(0,p.pts),MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        enc.queueInputBuffer(idx,0,0,frames*1_000_000L/rate,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                     }else{
                         int n=Math.min(p.data.length-p.off,buf.capacity());
+                        if(n==0 || n%frameBytes!=0)throw new IOException("Invalid PCM frame");
                         buf.put(p.data,p.off,n);
-                        enc.queueInputBuffer(idx,0,n,p.pts,0);
+                        // Derive timestamps from cumulative PCM frames, including split buffers.
+                        enc.queueInputBuffer(idx,0,n,frames*1_000_000L/rate,0);
+                        frames+=n/frameBytes;
                         p.off+=n;
                         if(p.off<p.data.length){
-                            p.pts+=n/2/channels*1_000_000L/rate;
                             pending.addFirst(p);
                         }
                     }
@@ -215,7 +238,6 @@ final class LinkAudio implements AutoCloseable {
                     if(info.size>0 && started){
                         buf.position(info.offset);buf.limit(info.offset+info.size);
                         mux.writeSampleData(muxTrack,buf,info);
-                        lastPts=info.presentationTimeUs;
                     }
                     enc.releaseOutputBuffer(idx,false);
                     if(eos)encDone=true;
@@ -225,7 +247,6 @@ final class LinkAudio implements AutoCloseable {
             }
             if(!started)throw new IOException("No AAC output");
             mux.stop();
-            return lastPts;
         }finally{
             if(dec!=null){try{dec.stop();}catch(Exception ignored){}dec.release();}
             if(enc!=null){try{enc.stop();}catch(Exception ignored){}enc.release();}
