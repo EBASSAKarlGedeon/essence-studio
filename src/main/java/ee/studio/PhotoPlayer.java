@@ -104,7 +104,7 @@ final class PhotoPlayer {
                         deadline=SystemClock.elapsedRealtime()+5000;
                         host.status.setText("Enregistrement · TikTok "+t/1000+" s");
                     }
-                    if(mode==0 && playing){host.playbackEnded=true;host.stop();}
+                    if(mode==0 && playing){if(host.limitUs>0)start();else{host.playbackEnded=true;host.stop();}}
                 }
             }catch(Exception ignored){}
             if((!ready||active)&&SystemClock.elapsedRealtime()>deadline){
