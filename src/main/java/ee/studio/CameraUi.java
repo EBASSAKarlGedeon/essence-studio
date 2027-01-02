@@ -718,6 +718,7 @@ final class CameraUi {
    source.setPadding(dp(14),0,dp(14),0);
    var p=new LinearLayout.LayoutParams(-2,-2);
    p.setMargins(dp(4),dp(8),dp(4),0);
+   p.gravity=Gravity.TOP;
    sources.addView(source,p);
    return source;
   }
