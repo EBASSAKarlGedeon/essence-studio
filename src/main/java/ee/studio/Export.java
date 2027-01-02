@@ -18,6 +18,9 @@ final class Export {
   throw new IOException("Missing "+prefix);
  }
  static Uri save(Context context,Uri original,Uri audio,String name,long offsetUs)throws IOException{
+  return save(context,original,audio,name,offsetUs,0);
+ }
+ static Uri save(Context context,Uri original,Uri audio,String name,long offsetUs,long loopUs)throws IOException{
   ContentResolver resolver=context.getContentResolver();
   ContentValues values=new ContentValues();
   values.put(MediaStore.MediaColumns.RELATIVE_PATH,"Movies/Earth Essence");
@@ -46,10 +49,22 @@ final class Export {
      long vs=v.getSampleTime(),as=a.getSampleTime();
      if(v.getSampleTrackIndex()==-1 || a.getSampleTrackIndex()==-1 || offsetUs>=duration)
       throw new IOException("Missing samples: video="+vs+" audio="+as+" offset="+offsetUs);
+     long firstAudio=as,cycleStart=offsetUs;
      as-=offsetUs;
      long lastVideo=-1,lastAudio=-1;
      while(true){
       long vt=v.getSampleTime(),at=a.getSampleTime();
+      // Anchor each pass to the player period, so AAC padding cannot accumulate.
+      if(loopUs>0 && (a.getSampleTrackIndex()==-1 || at-firstAudio>=loopUs)
+         && cycleStart+loopUs<duration){
+       cycleStart+=loopUs;
+       a.seekTo(0,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+       while(a.getSampleTrackIndex()!=-1 && a.getSampleTime()<firstAudio)a.advance();
+       if(a.getSampleTrackIndex()==-1 || a.getSampleTime()!=firstAudio)
+        throw new IOException("Cannot restart audio");
+       at=firstAudio;
+       as=firstAudio-cycleStart;
+      }
       boolean hasAudio=a.getSampleTrackIndex()!=-1&&at-as<duration;
       // Keep every camera frame, including any tail after playback stops.
       boolean hasVideo=v.getSampleTrackIndex()!=-1;
