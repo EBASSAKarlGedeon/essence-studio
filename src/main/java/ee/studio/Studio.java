@@ -124,7 +124,7 @@ public class Studio extends ComponentActivity {
      linked=LinkAudio.prepare(app,resolved,identity.playUrl,identity.audioSeconds*1_000_000L);
      if(Thread.currentThread().isInterrupted()){linked.close();linked=null;return;}
      keepLink=true;
-     label="Son TikTok · 2 vidéos";
+     label=identity.soundLabel;
      android.util.Log.i("Studio","Ready source=link audioSeconds="+identity.audioSeconds);
     }
    }catch(VideoLibrary.Unavailable ex){label=ex.getMessage();}

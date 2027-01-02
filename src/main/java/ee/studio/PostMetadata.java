@@ -52,14 +52,31 @@ final class PostMetadata {
     static final class Identity {
         final String vid;
         final String playUrl;
+        final String soundLabel;
         final int seconds;
         final int audioSeconds;
         final boolean photo;
-        Identity(String vid,int seconds){this(vid,seconds,"",0,false);}
-        Identity(String vid,int seconds,String playUrl,int audioSeconds,boolean photo){
+        Identity(String vid,int seconds){this(vid,seconds,"",0,false,null);}
+        Identity(String vid,int seconds,String playUrl,int audioSeconds,boolean photo,JSONObject music){
+            soundLabel=music==null?"Son TikTok":formatSound(
+                music.isNull("title")?"":music.optString("title",""),
+                music.isNull("authorName")?"":music.optString("authorName",""),
+                music.optBoolean("original",false));
             this.vid=vid;this.seconds=seconds;this.playUrl=playUrl;
             this.audioSeconds=audioSeconds;this.photo=photo;
         }
+    }
+
+    private static String formatSound(String title,String artist,boolean original){
+        title=title.trim().replaceAll("\\s+"," ");
+        artist=artist.trim().replaceAll("\\s+"," ");
+        String generic="(?iu)^(?:original sound|son original)(?: *[-–—:] *|$)";
+        if(original || title.matches(generic+".*")){
+            if(artist.isEmpty() && title.matches(generic+".*"))artist=title.replaceFirst(generic,"").trim();
+            return artist.isEmpty()?(title.isEmpty()?"Son TikTok":title):"Son original — "+artist;
+        }
+        if(title.isEmpty())title="Son TikTok";
+        return artist.isEmpty() || title.equalsIgnoreCase(artist)?title:title+" — "+artist;
     }
 
     static Identity identity(String canonical) throws IOException {
@@ -127,14 +144,14 @@ final class PostMetadata {
             (video!=null && video.optString("videoID","").isEmpty() && video.optInt("duration",0)==0);
         if(isPhoto){
             if(playUrl.isEmpty())throw new IOException("Photo music missing");
-            return new Identity("",audioSeconds,playUrl,audioSeconds,true);
+            return new Identity("",audioSeconds,playUrl,audioSeconds,true,music);
         }
         if(video==null)throw new IOException("Missing video identity");
         String vid=video.optString("videoID","");
         if(!vid.isEmpty() && !vid.matches("v[0-9A-Za-z]{31}"))throw new IOException("Missing video identity");
         // Current pages omit videoID on video posts; the sound URL still identifies the post.
         if(vid.isEmpty() && playUrl.isEmpty())throw new IOException("Missing video identity");
-        return new Identity(vid,Math.max(0,video.optInt("duration",0)),playUrl,audioSeconds,false);
+        return new Identity(vid,Math.max(0,video.optInt("duration",0)),playUrl,audioSeconds,false,music);
     }
 
     private static String mediaUrl(String raw)throws IOException{
