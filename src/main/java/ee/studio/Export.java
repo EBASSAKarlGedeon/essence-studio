@@ -32,10 +32,7 @@ final class Export {
    v.setDataSource(context,original,null);
    a.setDataSource(context,audio,null);
    MediaFormat video=select(v,"video/"), sound=select(a,"audio/mp4a-latm");
-   long originalUs=video.getLong(MediaFormat.KEY_DURATION);
-   long audioUs=sound.getLong(MediaFormat.KEY_DURATION,-1);
-   // Preserve the entire camera original. End the publishable cut at the last sound sample.
-   long duration=audioUs>0?Math.min(originalUs,offsetUs+audioUs):originalUs;
+   long duration=video.getLong(MediaFormat.KEY_DURATION);
    try(var fd=resolver.openFileDescriptor(out,"rw")){
     MediaMuxer mux=new MediaMuxer(fd.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
     try{
@@ -54,7 +51,8 @@ final class Export {
      while(true){
       long vt=v.getSampleTime(),at=a.getSampleTime();
       boolean hasAudio=a.getSampleTrackIndex()!=-1&&at-as<duration;
-      boolean hasVideo=v.getSampleTrackIndex()!=-1&&vt-vs<duration;
+      // Keep every camera frame, including any tail after playback stops.
+      boolean hasVideo=v.getSampleTrackIndex()!=-1;
       if(!hasVideo&&!hasAudio)break;
       boolean isVideo=!hasAudio||(hasVideo&&vt-vs<=at-as);
       MediaExtractor input=isVideo?v:a;
